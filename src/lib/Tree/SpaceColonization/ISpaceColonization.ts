@@ -347,3 +347,11 @@ export class HemisphereCanopy implements CanopySpace {
     };
   }
 }
+
+export interface TreeNode {
+  position: Vec3;
+  direction: Vec3;
+  parent: number;
+  children: number[];
+  radius: number;
+}
