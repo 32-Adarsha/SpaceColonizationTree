@@ -117,4 +117,176 @@ export class SpaceColonization {
 
     return this.nodes;
   }
+
+  private FindClosestNode(point: Vec3): {
+    index: number;
+    distanceSquared: number;
+  } {
+    let index = -1;
+    let distanceSquared = Infinity;
+
+    for (let i = 0; i < this.nodes.length; i++) {
+      const d = this.DistanceSquared(point, this.nodes[i].position);
+
+      if (d < distanceSquared) {
+        distanceSquared = d;
+        index = i;
+      }
+    }
+
+    return {
+      index,
+      distanceSquared,
+    };
+  }
+
+  private AssignAttractionPoints(): Map<number, Vec3[]> {
+    const assignments = new Map<number, Vec3[]>();
+
+    const influenceSquared = this.influenceRadius ** 2;
+    const killSquared = this.killRadius ** 2;
+
+    for (const point of this.attractionPoints) {
+      const { index, distanceSquared } = this.FindClosestNode(point);
+
+      if (
+        index === -1 ||
+        distanceSquared <= killSquared ||
+        distanceSquared > influenceSquared
+      ) {
+        continue;
+      }
+
+      const assigned = assignments.get(index);
+
+      if (assigned) {
+        assigned.push(point);
+      } else {
+        assignments.set(index, [point]);
+      }
+    }
+
+    return assignments;
+  }
+
+  private CalculateGrowthDirection(
+    nodeIndex: number,
+    points: Vec3[],
+  ): Vec3 | null {
+    const position = this.nodes[nodeIndex].position;
+    const sum: Vec3 = [0, 0, 0];
+
+    for (const point of points) {
+      const direction = this.Normalize([
+        point[0] - position[0],
+        point[1] - position[1],
+        point[2] - position[2],
+      ]);
+
+      if (!direction) continue;
+
+      sum[0] += direction[0];
+      sum[1] += direction[1];
+      sum[2] += direction[2];
+    }
+
+    return this.Normalize(sum);
+  }
+
+  private GrowBranches(assignments: Map<number, Vec3[]>): boolean {
+    const pending: {
+      position: Vec3;
+      direction: Vec3;
+      parent: number;
+    }[] = [];
+
+    for (const [index, points] of assignments) {
+      const node = this.nodes[index];
+      const direction = this.CalculateGrowthDirection(index, points);
+
+      if (!direction) continue;
+
+      const position: Vec3 = [
+        node.position[0] + direction[0] * this.growthStep,
+        node.position[1] + direction[1] * this.growthStep,
+        node.position[2] + direction[2] * this.growthStep,
+      ];
+
+      const duplicate = node.children.some(
+        (child) =>
+          this.DistanceSquared(position, this.nodes[child].position) < 1e-12,
+      );
+
+      if (duplicate) continue;
+
+      pending.push({
+        position,
+        direction,
+        parent: index,
+      });
+    }
+
+    for (const child of pending) {
+      this.AddNode(child.position, child.direction, child.parent);
+    }
+
+    return pending.length > 0;
+  }
+
+  private RemoveReachedPoints(firstNodeIndex: number = 0): void {
+    const killSquared = this.killRadius ** 2;
+
+    this.attractionPoints = this.attractionPoints.filter((point) => {
+      for (let i = firstNodeIndex; i < this.nodes.length; i++) {
+        const distanceSquared = this.DistanceSquared(
+          point,
+          this.nodes[i].position,
+        );
+
+        if (distanceSquared <= killSquared) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }
+
+  private CalculateRadius(): void {
+    for (let i = this.nodes.length - 1; i >= 0; i--) {
+      const node = this.nodes[i];
+
+      if (node.children.length === 0) {
+        node.radius = this.tipRadius;
+        continue;
+      }
+
+      let sum = 0;
+
+      for (const childIndex of node.children) {
+        const radius = this.nodes[childIndex].radius;
+        sum += radius * radius;
+      }
+
+      node.radius = Math.sqrt(sum);
+    }
+  }
+
+  public Colonize(): TreeNode[] {
+    this.RemoveReachedPoints();
+
+    for (let iteration = 0; iteration < this.maxIterations; iteration++) {
+      if (this.attractionPoints.length === 0) break;
+
+      const assignments = this.AssignAttractionPoints();
+      const firstNewNodeIndex = this.nodes.length;
+      const grew = this.GrowBranches(assignments);
+      if (!grew) break;
+
+      this.RemoveReachedPoints(firstNewNodeIndex);
+    }
+
+    this.CalculateRadius();
+    return this.nodes;
+  }
 }
