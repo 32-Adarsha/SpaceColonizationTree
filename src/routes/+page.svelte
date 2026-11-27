@@ -4,36 +4,48 @@
   import { Shader } from "$lib/webgl/Shader";
   import { VertexArray } from "$lib/webgl/VertexArray";
   import { VertexBuffer } from "$lib/webgl/VertexBuffer";
+  import { IndexBuffer } from "$lib/webgl/IndexBuffer";
   import { VertexLayout } from "$lib/webgl/VertexLayout";
+  import { PrimitiveType } from "$lib/webgl/PrimitiveType";
   import { Camera } from "$lib/Camera/Camera";
   import { Mat4 } from "$lib/math/Mat4";
   import { SphereCanopy } from "$lib/Tree/SpaceColonization/ISpaceColonization";
   import { generateRoots } from "$lib/Tree/SpaceColonization/GenerateRoot";
   import { SpaceColonization } from "$lib/Tree/SpaceColonization/SpaceColonization";
+  import { TreeMeshGenerator } from "$lib/Tree/SpaceColonization/TreeMesh";
 
   let canvas: HTMLCanvasElement;
 
-  const vertexSource = `#version 300 es
+  const meshVertexSource = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
 
 uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProjection;
 
+out vec3 vNormal;
+
 void main() {
+  vNormal = mat3(uModel) * aNormal;
   gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
-  gl_PointSize = 4.0;
 }`;
 
-  const fragmentSource = `#version 300 es
+  const meshFragmentSource = `#version 300 es
 precision highp float;
 
+in vec3 vNormal;
 out vec4 fragColor;
 
 void main() {
-  fragColor = vec4(1.0, 1.0, 1.0, 1.0);
+  vec3 n = normalize(vNormal);
+  vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));
+  float diff = max(dot(n, lightDir), 0.0);
+  vec3 bark = vec3(0.38, 0.27, 0.18);
+  vec3 color = bark * (0.25 + 0.75 * diff);
+  fragColor = vec4(color, 1.0);
 }`;
 
   onMount(() => {
@@ -51,19 +63,22 @@ void main() {
     colonization.ExtendTrunks(0.2);
     const nodes = colonization.Colonize();
 
-    const positions = new Float32Array(nodes.length * 3);
-    for (let i = 0; i < nodes.length; i++) {
-      positions[i * 3] = nodes[i].position[0];
-      positions[i * 3 + 1] = nodes[i].position[1];
-      positions[i * 3 + 2] = nodes[i].position[2];
-    }
-
+    const geometry = TreeMeshGenerator.Generate(nodes);
     const vao = new VertexArray();
     const vbo = new VertexBuffer();
-    vbo.setData(positions);
-    vao.addBuffer(vbo, new VertexLayout([{ location: 0, size: 3 }]));
+    vbo.setData(geometry.vertices);
+    vao.addBuffer(
+      vbo,
+      new VertexLayout([
+        { location: 0, size: 3 },
+        { location: 1, size: 3 },
+      ]),
+    );
+    const ibo = new IndexBuffer();
+    ibo.setData(geometry.indices);
+    vao.setIndexBuffer(ibo);
 
-    const shader = new Shader(vertexSource, fragmentSource);
+    const shader = new Shader(meshVertexSource, meshFragmentSource);
     const model = Mat4.identity();
 
     const resize = () => {
@@ -85,9 +100,7 @@ void main() {
       shader.setMat4("uView", camera.getViewMatrix());
       shader.setMat4("uProjection", camera.getProjectionMatrix(aspect));
 
-      vao.bind();
-      renderer.gl.drawArrays(renderer.gl.POINTS, 0, nodes.length);
-      vao.unbind();
+      renderer.drawElements(vao, PrimitiveType.Triangles);
 
       frameId = requestAnimationFrame(render);
     };
