@@ -14,6 +14,7 @@
   import { SpaceColonization } from "$lib/Tree/SpaceColonization/SpaceColonization";
   import { TreeSkeletonProcessor } from "$lib/Tree/SpaceColonization/TreeSkeletonProcessor";
   import { TreeMeshGenerator } from "$lib/Tree/SpaceColonization/TreeMesh";
+  import { buildTreeLeafGeometry } from "$lib/Tree/SpaceColonization/TreeLeafMesh";
 
   let canvas: HTMLCanvasElement;
 
@@ -47,6 +48,30 @@ void main() {
   vec3 bark = vec3(0.38, 0.27, 0.18);
   vec3 color = bark * (0.25 + 0.75 * diff);
   fragColor = vec4(color, 1.0);
+}`;
+
+  const leafVertexSource = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aTexCoord;
+
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProjection;
+
+void main() {
+  gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+}`;
+
+  const leafFragmentSource = `#version 300 es
+precision highp float;
+
+out vec4 fragColor;
+
+void main() {
+  fragColor = vec4(0.18, 0.55, 0.22, 1.0);
 }`;
 
   onMount(() => {
@@ -83,7 +108,24 @@ void main() {
     ibo.setData(geometry.indices);
     vao.setIndexBuffer(ibo);
 
+    const leafGeometry = buildTreeLeafGeometry(nodes, { leafSize: 0.26, leavesPerTip: 5 });
+    const leafVao = new VertexArray();
+    const leafVbo = new VertexBuffer();
+    leafVbo.setData(leafGeometry.vertices);
+    leafVao.addBuffer(
+      leafVbo,
+      new VertexLayout([
+        { location: 0, size: 3 },
+        { location: 1, size: 3 },
+        { location: 2, size: 2 },
+      ]),
+    );
+    const leafIbo = new IndexBuffer();
+    leafIbo.setData(leafGeometry.indices);
+    leafVao.setIndexBuffer(leafIbo);
+
     const shader = new Shader(meshVertexSource, meshFragmentSource);
+    const leafShader = new Shader(leafVertexSource, leafFragmentSource);
     const model = Mat4.identity();
 
     const resize = () => {
@@ -100,12 +142,20 @@ void main() {
       renderer.clear(0, 0, 0, 1);
 
       const aspect = canvas.width / Math.max(1, canvas.height);
+      const view = camera.getViewMatrix();
+      const projection = camera.getProjectionMatrix(aspect);
+
       shader.use();
       shader.setMat4("uModel", model);
-      shader.setMat4("uView", camera.getViewMatrix());
-      shader.setMat4("uProjection", camera.getProjectionMatrix(aspect));
-
+      shader.setMat4("uView", view);
+      shader.setMat4("uProjection", projection);
       renderer.drawElements(vao, PrimitiveType.Triangles);
+
+      leafShader.use();
+      leafShader.setMat4("uModel", model);
+      leafShader.setMat4("uView", view);
+      leafShader.setMat4("uProjection", projection);
+      renderer.drawElements(leafVao, PrimitiveType.Triangles);
 
       frameId = requestAnimationFrame(render);
     };
