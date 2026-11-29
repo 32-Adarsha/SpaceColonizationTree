@@ -117,6 +117,7 @@ void main() {
       new VertexLayout([
         { location: 0, size: 3 },
         { location: 1, size: 3 },
+        { location: 2, size: 2 },
       ]),
     );
     const ibo = new IndexBuffer();

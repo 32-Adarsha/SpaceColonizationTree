@@ -12,7 +12,7 @@ export interface BranchFrame {
 
 export class TreeMeshGenerator {
   private nodes: TreeNode[];
-  private readonly stride = 6;
+  private readonly stride = 8;
 
   constructor(nodes: TreeNode[]) {
     this.nodes = nodes;
@@ -70,11 +70,13 @@ export class TreeMeshGenerator {
     frame: BranchFrame,
     segments: number,
     angleOffset: number = 0,
+    v: number = 0,
   ): number {
     const start = vertices.length / this.stride;
 
     for (let j = 0; j < segments; j++) {
-      const angle = (j / segments) * 2 * Math.PI + angleOffset;
+      const u = j / segments;
+      const angle = u * 2 * Math.PI + angleOffset;
 
       const c = Math.cos(angle);
       const s = Math.sin(angle);
@@ -92,6 +94,8 @@ export class TreeMeshGenerator {
         radial[0],
         radial[1],
         radial[2],
+        u,
+        v,
       );
     }
 
@@ -144,6 +148,7 @@ export class TreeMeshGenerator {
       const q = position(b);
       const r = position(c);
 
+      // Triangle Normal = (P2 - P1) x (P3 - P1)
       const normal = this.CrossProduct(
         [q[0] - p[0], q[1] - p[1], q[2] - p[2]],
         [r[0] - p[0], r[1] - p[1], r[2] - p[2]],
@@ -161,6 +166,7 @@ export class TreeMeshGenerator {
     for (let i = 0; i < count; i++) {
       const k = i * 3;
 
+      // Vertex Normal = Normalize(T1N + T2N + ... + TnN)
       const normal = this.Normalize([sums[k], sums[k + 1], sums[k + 2]]);
 
       const v = (start + i) * this.stride + 3;
@@ -175,13 +181,15 @@ export class TreeMeshGenerator {
     nodes: TreeNode[],
     segments: number = 8,
     branches: BranchPath[] = TreeMeshGenerator.ExtractBranchPaths(nodes),
+    uvScale: number = 1.0,
   ): MeshGeometry {
-    return new TreeMeshGenerator(nodes).generateMesh(segments, branches);
+    return new TreeMeshGenerator(nodes).generateMesh(segments, branches, uvScale);
   }
 
   private generateMesh(
     segments: number,
     branches: BranchPath[],
+    uvScale: number,
   ): MeshGeometry {
     const vertices: number[] = [];
     const indices: number[] = [];
@@ -192,9 +200,19 @@ export class TreeMeshGenerator {
       const firstIndex = indices.length;
 
       let prevFrame: BranchFrame | null = null;
+      let distance = 0;
 
       for (let i = 0; i < path.nodeIndices.length; i++) {
         const node = this.nodes[path.nodeIndices[i]];
+        if (i > 0) {
+          const prevNode = this.nodes[path.nodeIndices[i - 1]];
+          distance += Math.hypot(
+            node.position[0] - prevNode.position[0],
+            node.position[1] - prevNode.position[1],
+            node.position[2] - prevNode.position[2],
+          );
+        }
+        const v = distance * uvScale;
 
         const tangent = this.CalculateTangent(path, i);
         const frame = this.CalculateFrame(tangent);
@@ -236,6 +254,7 @@ export class TreeMeshGenerator {
           frame,
           segments,
           angleOffset,
+          v,
         );
 
         rings.push(ring);
@@ -251,7 +270,7 @@ export class TreeMeshGenerator {
     return {
       vertices: new Float32Array(vertices),
       indices: new Uint32Array(indices),
-      hasUV: false,
+      hasUV: true,
     };
   }
 }
