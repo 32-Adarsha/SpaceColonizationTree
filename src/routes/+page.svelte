@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { base } from "$app/paths";
   import { Renderer } from "$lib/webgl/Renderer";
   import { Shader } from "$lib/webgl/Shader";
+  import { Texture, TextureWrapping } from "$lib/webgl/Texture";
   import { VertexArray } from "$lib/webgl/VertexArray";
   import { VertexBuffer } from "$lib/webgl/VertexBuffer";
   import { IndexBuffer } from "$lib/webgl/IndexBuffer";
@@ -61,17 +63,30 @@ uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProjection;
 
+out vec3 vNormal;
+out vec2 vUv;
+
 void main() {
+  vNormal = mat3(uModel) * aNormal;
+  vUv = aTexCoord;
   gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
 }`;
 
   const leafFragmentSource = `#version 300 es
 precision highp float;
 
+in vec3 vNormal;
+in vec2 vUv;
 out vec4 fragColor;
 
+uniform sampler2D uLeafAlbedo;
+uniform sampler2D uLeafOpacity;
+
 void main() {
-  fragColor = vec4(0.18, 0.55, 0.22, 1.0);
+  if (texture(uLeafOpacity, vUv).r < 0.5) discard;
+  vec3 albedo = texture(uLeafAlbedo, vUv).rgb * vec3(0.75, 1.05, 0.58);
+  float light = 0.4 + 0.6 * abs(dot(normalize(vNormal), normalize(vec3(0.5, 0.8, 0.4))));
+  fragColor = vec4(albedo * light, 1.0);
 }`;
 
   onMount(() => {
@@ -126,6 +141,10 @@ void main() {
 
     const shader = new Shader(meshVertexSource, meshFragmentSource);
     const leafShader = new Shader(leafVertexSource, leafFragmentSource);
+    const leafAlbedoTex = new Texture(TextureWrapping.ClampToEdge);
+    const leafOpacityTex = new Texture(TextureWrapping.ClampToEdge);
+    leafAlbedoTex.loadUrl(`${base}/textures/leaf/leaf_albedo.jpg`);
+    leafOpacityTex.loadUrl(`${base}/textures/leaf/leaf_opacity.png`);
     const model = Mat4.identity();
 
     const resize = () => {
@@ -151,10 +170,13 @@ void main() {
       shader.setMat4("uProjection", projection);
       renderer.drawElements(vao, PrimitiveType.Triangles);
 
+      renderer.gl.disable(renderer.gl.CULL_FACE);
       leafShader.use();
       leafShader.setMat4("uModel", model);
       leafShader.setMat4("uView", view);
       leafShader.setMat4("uProjection", projection);
+      leafShader.setTexture("uLeafAlbedo", leafAlbedoTex, 0);
+      leafShader.setTexture("uLeafOpacity", leafOpacityTex, 1);
       renderer.drawElements(leafVao, PrimitiveType.Triangles);
 
       frameId = requestAnimationFrame(render);
