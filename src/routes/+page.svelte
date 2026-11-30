@@ -25,15 +25,18 @@ precision highp float;
 
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aTexCoord;
 
 uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProjection;
 
 out vec3 vNormal;
+out vec2 vUv;
 
 void main() {
   vNormal = mat3(uModel) * aNormal;
+  vUv = aTexCoord;
   gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
 }`;
 
@@ -41,13 +44,16 @@ void main() {
 precision highp float;
 
 in vec3 vNormal;
+in vec2 vUv;
 out vec4 fragColor;
+
+uniform sampler2D uBarkAlbedo;
 
 void main() {
   vec3 n = normalize(vNormal);
   vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));
   float diff = max(dot(n, lightDir), 0.0);
-  vec3 bark = vec3(0.38, 0.27, 0.18);
+  vec3 bark = texture(uBarkAlbedo, vUv).rgb;
   vec3 color = bark * (0.25 + 0.75 * diff);
   fragColor = vec4(color, 1.0);
 }`;
@@ -142,6 +148,8 @@ void main() {
 
     const shader = new Shader(meshVertexSource, meshFragmentSource);
     const leafShader = new Shader(leafVertexSource, leafFragmentSource);
+    const barkAlbedoTex = new Texture(TextureWrapping.Repeat);
+    barkAlbedoTex.loadUrl(`${base}/textures/bark/bark_albedo.jpg`);
     const leafAlbedoTex = new Texture(TextureWrapping.ClampToEdge);
     const leafOpacityTex = new Texture(TextureWrapping.ClampToEdge);
     leafAlbedoTex.loadUrl(`${base}/textures/leaf/leaf_albedo.jpg`);
@@ -169,6 +177,7 @@ void main() {
       shader.setMat4("uModel", model);
       shader.setMat4("uView", view);
       shader.setMat4("uProjection", projection);
+      shader.setTexture("uBarkAlbedo", barkAlbedoTex, 0);
       renderer.drawElements(vao, PrimitiveType.Triangles);
 
       renderer.gl.disable(renderer.gl.CULL_FACE);

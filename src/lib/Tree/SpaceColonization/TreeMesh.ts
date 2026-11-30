@@ -200,19 +200,26 @@ export class TreeMeshGenerator {
       const firstIndex = indices.length;
 
       let prevFrame: BranchFrame | null = null;
-      let distance = 0;
+      let vCoord = 0;
 
       for (let i = 0; i < path.nodeIndices.length; i++) {
         const node = this.nodes[path.nodeIndices[i]];
+        const radius =
+          i === 0 && path.isSideBranch
+            ? this.nodes[path.nodeIndices[1]].radius
+            : node.radius;
+
         if (i > 0) {
           const prevNode = this.nodes[path.nodeIndices[i - 1]];
-          distance += Math.hypot(
+          const stepDistance = Math.hypot(
             node.position[0] - prevNode.position[0],
             node.position[1] - prevNode.position[1],
             node.position[2] - prevNode.position[2],
           );
+          const circumference = 2 * Math.PI * Math.max(radius, 0.02);
+          vCoord += (stepDistance / circumference) * uvScale;
         }
-        const v = distance * uvScale;
+        const v = vCoord;
 
         const tangent = this.CalculateTangent(path, i);
         const frame = this.CalculateFrame(tangent);
@@ -241,11 +248,6 @@ export class TreeMeshGenerator {
           ],
           binormal: frame.binormal,
         };
-
-        const radius =
-          i === 0 && path.isSideBranch
-            ? this.nodes[path.nodeIndices[1]].radius
-            : node.radius;
 
         const ring = this.GenerateRing(
           vertices,
