@@ -1,219 +1,598 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { base } from "$app/paths";
+
   import { Renderer } from "$lib/webgl/Renderer";
   import { Shader } from "$lib/webgl/Shader";
-  import { Texture, TextureWrapping } from "$lib/webgl/Texture";
-  import { VertexArray } from "$lib/webgl/VertexArray";
-  import { VertexBuffer } from "$lib/webgl/VertexBuffer";
-  import { IndexBuffer } from "$lib/webgl/IndexBuffer";
-  import { VertexLayout } from "$lib/webgl/VertexLayout";
   import { PrimitiveType } from "$lib/webgl/PrimitiveType";
+  import { Texture, TextureWrapping } from "$lib/webgl/Texture";
+  import { Mesh } from "$lib/Scene/Mesh";
   import { Camera } from "$lib/Camera/Camera";
-  import { Mat4 } from "$lib/math/Mat4";
-  import { SphereCanopy } from "$lib/Tree/SpaceColonization/ISpaceColonization";
-  import { generateRoots } from "$lib/Tree/SpaceColonization/GenerateRoot";
-  import { SpaceColonization } from "$lib/Tree/SpaceColonization/SpaceColonization";
-  import { TreeSkeletonProcessor } from "$lib/Tree/SpaceColonization/TreeSkeletonProcessor";
-  import { TreeMeshGenerator } from "$lib/Tree/SpaceColonization/TreeMesh";
-  import { buildTreeLeafGeometry } from "$lib/Tree/SpaceColonization/TreeLeafMesh";
+  import { buildTree, type CanopyTypeName } from "$lib/Tree/SpaceColonization/TreeBuilder";
+  import { TypeCanopy } from "$lib/Tree/SpaceColonization/SpaceColonization";
+  import type { CanopySpace } from "$lib/Tree/SpaceColonization/ISpaceColonization";
+  import skeletonVertexSource from "$lib/ShadersSystem/Core/TreeSkeleton.vert.glsl";
+  import skeletonFragmentSource from "$lib/ShadersSystem/Core/TreeSkeleton.frag.glsl";
+  import meshVertexSource from "$lib/ShadersSystem/Core/TreeMesh.vert.glsl";
+  import meshFragmentSource from "$lib/ShadersSystem/Core/TreeMesh.frag.glsl";
+  import leafVertexSource from "$lib/ShadersSystem/Core/TreeLeaf.vert.glsl";
+  import leafFragmentSource from "$lib/ShadersSystem/Core/TreeLeaf.frag.glsl";
+
+  type ViewMode = "Mesh" | "Skeleton";
 
   let canvas: HTMLCanvasElement;
+  const camera = new Camera();
 
-  const meshVertexSource = `#version 300 es
-precision highp float;
+  let canopyType = $state<CanopyTypeName>("Sphere");
+  let sphereRadius = $state(2.5);
+  let ellipsoidRx = $state(2.5);
+  let ellipsoidRy = $state(2.0);
+  let ellipsoidRz = $state(2.5);
+  let coneRadius = $state(2.5);
+  let coneHeight = $state(4.5);
+  let cylinderRadius = $state(2.2);
+  let cylinderHeight = $state(4.0);
+  let boxWidth = $state(4.0);
+  let boxHeight = $state(4.0);
+  let boxDepth = $state(4.0);
+  let hemisphereRadius = $state(2.8);
 
-layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec2 aTexCoord;
+  let density = $state(12);
+  let offsetX = $state(0.0);
+  let offsetY = $state(2.2);
+  let offsetZ = $state(0.0);
 
-uniform mat4 uModel;
-uniform mat4 uView;
-uniform mat4 uProjection;
+  let growthStep = $state(0.15);
+  let influenceRadius = $state(1.2);
+  let killRadius = $state(0.25);
+  let tipRadius = $state(0.006);
+  const maxIterations = 500;
 
-out vec3 vNormal;
-out vec2 vUv;
+  let rootCount = $state(1);
+  let rootRadius = $state(1.0);
+  let spread = $state(0.5);
+  let steeringStrength = $state(0.2);
+  let maxTrunkSteps = $state(100);
 
-void main() {
-  vNormal = mat3(uModel) * aNormal;
-  vUv = aTexCoord;
-  gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
-}`;
+  let viewMode = $state<ViewMode>("Mesh");
+  let smoothIterations = $state(5);
+  let smoothStrength = $state(0.5);
+  let taperRate = $state(0.005);
+  const ringSegments = 8;
+  const leafSize = 0.26;
+  const leavesPerTip = 5;
 
-  const meshFragmentSource = `#version 300 es
-precision highp float;
+  let errorMessage = $state<string | null>(null);
 
-in vec3 vNormal;
-in vec2 vUv;
-out vec4 fragColor;
+  let skeletonMesh: Mesh | null = null;
+  let treeMesh: Mesh | null = null;
+  let leafMesh: Mesh | null = null;
+  let rendererReady = $state(false);
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-uniform sampler2D uBarkAlbedo;
+  const canopyTypes: CanopyTypeName[] = [
+    "Sphere",
+    "Ellipsoid",
+    "Cone",
+    "Cylinder",
+    "Box",
+    "Hemisphere",
+  ];
 
-void main() {
-  vec3 n = normalize(vNormal);
-  vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));
-  float diff = max(dot(n, lightDir), 0.0);
-  vec3 bark = texture(uBarkAlbedo, vUv).rgb;
-  vec3 color = bark * (0.25 + 0.75 * diff);
-  fragColor = vec4(color, 1.0);
-}`;
+  function createCanopy(): CanopySpace {
+    switch (canopyType) {
+      case "Sphere":
+        return new TypeCanopy.Sphere([0, 0, 0], sphereRadius);
+      case "Ellipsoid":
+        return new TypeCanopy.Ellipsoid([0, 0, 0], [ellipsoidRx, ellipsoidRy, ellipsoidRz]);
+      case "Cone":
+        return new TypeCanopy.Cone([0, 0, 0], coneRadius, coneHeight);
+      case "Cylinder":
+        return new TypeCanopy.Cylinder([0, 0, 0], cylinderRadius, cylinderHeight);
+      case "Box":
+        return new TypeCanopy.Box([0, 0, 0], boxWidth, boxHeight, boxDepth);
+      case "Hemisphere":
+        return new TypeCanopy.Hemisphere([0, 0, 0], hemisphereRadius);
+    }
+  }
 
-  const leafVertexSource = `#version 300 es
-precision highp float;
+  function generateTree() {
+    errorMessage = null;
+    try {
+      const effectiveRootRadius = rootCount > 1 && rootRadius <= 0 ? 0.5 : rootRadius;
+      if (effectiveRootRadius !== rootRadius) {
+        rootRadius = effectiveRootRadius;
+      }
 
-layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec2 aTexCoord;
+      const { skeletonGeometry, branchGeometry, leafGeometry } = buildTree(createCanopy(), {
+        density,
+        offsetX,
+        offsetY,
+        offsetZ,
+        growthStep,
+        influenceRadius,
+        killRadius,
+        tipRadius,
+        maxIterations,
+        rootCount,
+        rootRadius: effectiveRootRadius,
+        spread,
+        steeringStrength,
+        maxTrunkSteps,
+        smoothIterations,
+        smoothStrength,
+        taperRate,
+        ringSegments,
+        leafSize,
+        leavesPerTip,
+      });
 
-uniform mat4 uModel;
-uniform mat4 uView;
-uniform mat4 uProjection;
-
-out vec3 vNormal;
-out vec2 vUv;
-
-void main() {
-  vNormal = mat3(uModel) * aNormal;
-  vUv = aTexCoord;
-  gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
-}`;
-
-  const leafFragmentSource = `#version 300 es
-precision highp float;
-
-in vec3 vNormal;
-in vec2 vUv;
-out vec4 fragColor;
-
-uniform sampler2D uLeafAlbedo;
-uniform sampler2D uLeafOpacity;
-
-void main() {
-  if (texture(uLeafOpacity, vUv).r < 0.5) discard;
-  vec3 albedo = texture(uLeafAlbedo, vUv).rgb * vec3(0.75, 1.05, 0.58);
-  float light = 0.4 + 0.6 * abs(dot(normalize(vNormal), normalize(vec3(0.5, 0.8, 0.4))));
-  fragColor = vec4(albedo * light, 1.0);
-}`;
+      skeletonMesh?.setGeometry(skeletonGeometry);
+      treeMesh?.setGeometry(branchGeometry);
+      leafMesh?.setGeometry(leafGeometry);
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+  }
 
   onMount(() => {
     const renderer = Renderer.getInstance(canvas);
     renderer.enableDepthTest();
 
-    const camera = new Camera([0, 3, 0], 11.0, 0.18, 0.35);
-    const detachControls = camera.attachControls(canvas);
-
-    const canopy = new SphereCanopy([0, 0, 0], 2.5, 10);
-    const attractionPoints = canopy.generateAttractionPoints([0, 2.2, 0]);
-    const roots = generateRoots(1, 0, 0.5);
-
-    const colonization = new SpaceColonization(attractionPoints, roots);
-    colonization.ExtendTrunks(0.2);
-    const rawNodes = colonization.Colonize();
-
-    const processor = new TreeSkeletonProcessor(rawNodes);
-    processor.Smooth(5, 0.5);
-    const nodes = processor.CalculateTapering(0.005);
-
-    const geometry = TreeMeshGenerator.Generate(nodes);
-    const vao = new VertexArray();
-    const vbo = new VertexBuffer();
-    vbo.setData(geometry.vertices);
-    vao.addBuffer(
-      vbo,
-      new VertexLayout([
-        { location: 0, size: 3 },
-        { location: 1, size: 3 },
-        { location: 2, size: 2 },
-      ]),
-    );
-    const ibo = new IndexBuffer();
-    ibo.setData(geometry.indices);
-    vao.setIndexBuffer(ibo);
-
-    const leafGeometry = buildTreeLeafGeometry(nodes, { leafSize: 0.26, leavesPerTip: 5 });
-    const leafVao = new VertexArray();
-    const leafVbo = new VertexBuffer();
-    leafVbo.setData(leafGeometry.vertices);
-    leafVao.addBuffer(
-      leafVbo,
-      new VertexLayout([
-        { location: 0, size: 3 },
-        { location: 1, size: 3 },
-        { location: 2, size: 2 },
-      ]),
-    );
-    const leafIbo = new IndexBuffer();
-    leafIbo.setData(leafGeometry.indices);
-    leafVao.setIndexBuffer(leafIbo);
-
-    const shader = new Shader(meshVertexSource, meshFragmentSource);
+    const skeletonShader = new Shader(skeletonVertexSource, skeletonFragmentSource);
+    const meshShader = new Shader(meshVertexSource, meshFragmentSource);
     const leafShader = new Shader(leafVertexSource, leafFragmentSource);
+
     const barkAlbedoTex = new Texture(TextureWrapping.Repeat);
-    barkAlbedoTex.loadUrl(`${base}/textures/bark/bark_albedo.jpg`);
     const leafAlbedoTex = new Texture(TextureWrapping.ClampToEdge);
     const leafOpacityTex = new Texture(TextureWrapping.ClampToEdge);
+
+    barkAlbedoTex.loadUrl(`${base}/textures/bark/bark_albedo.jpg`);
     leafAlbedoTex.loadUrl(`${base}/textures/leaf/leaf_albedo.jpg`);
     leafOpacityTex.loadUrl(`${base}/textures/leaf/leaf_opacity.png`);
-    const model = Mat4.identity();
 
-    const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+    skeletonMesh = new Mesh({
+      vertices: new Float32Array(0),
+      indices: new Uint32Array(0),
+      hasUV: false,
+    });
+    skeletonMesh.setupBuffers();
+
+    treeMesh = new Mesh({
+      vertices: new Float32Array(0),
+      indices: new Uint32Array(0),
+      hasUV: true,
+    });
+    treeMesh.setupBuffers();
+
+    leafMesh = new Mesh({
+      vertices: new Float32Array(0),
+      indices: new Uint32Array(0),
+      hasUV: true,
+    });
+    leafMesh.setupBuffers();
+
+    rendererReady = true;
+    generateTree();
+
+    let animationFrameId: number;
+
+    const render = () => {
+      renderer.clear(0.0, 0.0, 0.0, 1.0);
+
+      const gl = renderer.gl;
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const projection = camera.getProjectionMatrix(aspect);
+      const view = camera.getViewMatrix();
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+
+      if (
+        viewMode === "Mesh" &&
+        treeMesh &&
+        treeMesh.geometry.indices.length > 0
+      ) {
+        meshShader.use();
+        meshShader.setMat4("uProjection", projection);
+        meshShader.setMat4("uView", view);
+        meshShader.setTexture("uBarkAlbedo", barkAlbedoTex, 0);
+        treeMesh.draw(renderer, meshShader, PrimitiveType.Triangles);
+      }
+
+      if (
+        viewMode === "Mesh" &&
+        leafMesh &&
+        leafMesh.geometry.indices.length > 0
+      ) {
+        gl.disable(gl.CULL_FACE);
+        leafShader.use();
+        leafShader.setMat4("uProjection", projection);
+        leafShader.setMat4("uView", view);
+        leafShader.setTexture("uLeafAlbedo", leafAlbedoTex, 0);
+        leafShader.setTexture("uLeafOpacity", leafOpacityTex, 1);
+        leafMesh.draw(renderer, leafShader, PrimitiveType.Triangles);
+      }
+
+      if (
+        viewMode === "Skeleton" &&
+        skeletonMesh &&
+        skeletonMesh.geometry.indices.length > 0
+      ) {
+        skeletonShader.use();
+        skeletonShader.setMat4("uProjection", projection);
+        skeletonShader.setMat4("uView", view);
+        skeletonMesh.draw(renderer, skeletonShader, PrimitiveType.Lines);
+      }
+
+      animationFrameId = requestAnimationFrame(render);
+    };
+
+    const handleResize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
       renderer.setViewport(0, 0, canvas.width, canvas.height);
     };
 
-    resize();
-    window.addEventListener("resize", resize);
+    const detachCamera = camera.attachControls(canvas);
+    window.addEventListener("resize", handleResize);
 
-    let frameId = 0;
-    const render = () => {
-      renderer.clear(0, 0, 0, 1);
-
-      const aspect = canvas.width / Math.max(1, canvas.height);
-      const view = camera.getViewMatrix();
-      const projection = camera.getProjectionMatrix(aspect);
-
-      shader.use();
-      shader.setMat4("uModel", model);
-      shader.setMat4("uView", view);
-      shader.setMat4("uProjection", projection);
-      shader.setTexture("uBarkAlbedo", barkAlbedoTex, 0);
-      renderer.drawElements(vao, PrimitiveType.Triangles);
-
-      renderer.gl.disable(renderer.gl.CULL_FACE);
-      leafShader.use();
-      leafShader.setMat4("uModel", model);
-      leafShader.setMat4("uView", view);
-      leafShader.setMat4("uProjection", projection);
-      leafShader.setTexture("uLeafAlbedo", leafAlbedoTex, 0);
-      leafShader.setTexture("uLeafOpacity", leafOpacityTex, 1);
-      renderer.drawElements(leafVao, PrimitiveType.Triangles);
-
-      frameId = requestAnimationFrame(render);
-    };
-
-    frameId = requestAnimationFrame(render);
+    handleResize();
+    animationFrameId = requestAnimationFrame(render);
 
     return () => {
-      cancelAnimationFrame(frameId);
-      window.removeEventListener("resize", resize);
-      detachControls();
+      detachCamera();
+      window.removeEventListener("resize", handleResize);
+      cancelAnimationFrame(animationFrameId);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      leafAlbedoTex.dispose();
+      leafOpacityTex.dispose();
     };
+  });
+
+  $effect(() => {
+    void [
+      canopyType,
+      sphereRadius,
+      ellipsoidRx,
+      ellipsoidRy,
+      ellipsoidRz,
+      coneRadius,
+      coneHeight,
+      cylinderRadius,
+      cylinderHeight,
+      boxWidth,
+      boxHeight,
+      boxDepth,
+      hemisphereRadius,
+      density,
+      offsetX,
+      offsetY,
+      offsetZ,
+      growthStep,
+      influenceRadius,
+      killRadius,
+      tipRadius,
+      rootCount,
+      rootRadius,
+      spread,
+      steeringStrength,
+      maxTrunkSteps,
+      smoothIterations,
+      smoothStrength,
+      taperRate,
+    ];
+
+    if (!rendererReady) return;
+
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      generateTree();
+    }, 20);
   });
 </script>
 
-<canvas bind:this={canvas}></canvas>
+<div class="viewport">
+  <canvas bind:this={canvas}></canvas>
+
+  <aside class="controls-panel">
+    <header class="panel-header">
+      <h1>Tree Controls</h1>
+    </header>
+
+    <div class="panel-body">
+        {#if errorMessage}
+          <div class="error-box">{errorMessage}</div>
+        {/if}
+
+        <section class="section">
+          <h2>View Mode</h2>
+          <div class="mode-grid">
+            {#each (["Mesh", "Skeleton"] as ViewMode[]) as mode}
+              <button
+                type="button"
+                class="canopy-pill"
+                class:active={viewMode === mode}
+                onclick={() => (viewMode = mode)}
+              >
+                {mode}
+              </button>
+            {/each}
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>Canopy</h2>
+          <div class="canopy-grid">
+            {#each canopyTypes as type}
+              <button
+                type="button"
+                class="canopy-pill"
+                class:active={canopyType === type}
+                onclick={() => (canopyType = type)}
+              >
+                {type}
+              </button>
+            {/each}
+          </div>
+
+          {#if canopyType === "Sphere"}
+            <label class="input-row">
+              <span>Radius</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={sphereRadius} />
+            </label>
+          {:else if canopyType === "Ellipsoid"}
+            <label class="input-row">
+              <span>Radius X</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={ellipsoidRx} />
+            </label>
+            <label class="input-row">
+              <span>Radius Y</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={ellipsoidRy} />
+            </label>
+            <label class="input-row">
+              <span>Radius Z</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={ellipsoidRz} />
+            </label>
+          {:else if canopyType === "Cone"}
+            <label class="input-row">
+              <span>Radius</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={coneRadius} />
+            </label>
+            <label class="input-row">
+              <span>Height</span>
+              <input type="number" min="1" max="10" step="0.1" bind:value={coneHeight} />
+            </label>
+          {:else if canopyType === "Cylinder"}
+            <label class="input-row">
+              <span>Radius</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={cylinderRadius} />
+            </label>
+            <label class="input-row">
+              <span>Height</span>
+              <input type="number" min="1" max="10" step="0.1" bind:value={cylinderHeight} />
+            </label>
+          {:else if canopyType === "Box"}
+            <label class="input-row">
+              <span>Width</span>
+              <input type="number" min="0.5" max="8" step="0.1" bind:value={boxWidth} />
+            </label>
+            <label class="input-row">
+              <span>Height</span>
+              <input type="number" min="0.5" max="8" step="0.1" bind:value={boxHeight} />
+            </label>
+            <label class="input-row">
+              <span>Depth</span>
+              <input type="number" min="0.5" max="8" step="0.1" bind:value={boxDepth} />
+            </label>
+          {:else if canopyType === "Hemisphere"}
+            <label class="input-row">
+              <span>Radius</span>
+              <input type="number" min="0.5" max="6" step="0.1" bind:value={hemisphereRadius} />
+            </label>
+          {/if}
+
+          <label class="input-row">
+            <span>Density</span>
+            <input type="number" min="1" max="60" step="1" bind:value={density} />
+          </label>
+          <label class="input-row">
+            <span>Offset Y</span>
+            <input type="number" min="0" max="8" step="0.1" bind:value={offsetY} />
+          </label>
+          <label class="input-row">
+            <span>Offset X</span>
+            <input type="number" min="-4" max="4" step="0.1" bind:value={offsetX} />
+          </label>
+          <label class="input-row">
+            <span>Offset Z</span>
+            <input type="number" min="-4" max="4" step="0.1" bind:value={offsetZ} />
+          </label>
+        </section>
+
+        <section class="section">
+          <h2>Growth</h2>
+          <label class="input-row">
+            <span>Growth Step</span>
+            <input type="number" min="0.04" max="0.5" step="0.01" bind:value={growthStep} />
+          </label>
+          <label class="input-row">
+            <span>Influence Radius</span>
+            <input type="number" min="0.2" max="4.0" step="0.05" bind:value={influenceRadius} />
+          </label>
+          <label class="input-row">
+            <span>Kill Radius</span>
+            <input type="number" min="0.05" max="1.5" step="0.05" bind:value={killRadius} />
+          </label>
+          <label class="input-row">
+            <span>Tip Radius</span>
+            <input type="number" min="0.001" max="0.04" step="0.001" bind:value={tipRadius} />
+          </label>
+        </section>
+
+        <section class="section">
+          <h2>Roots &amp; Trunk</h2>
+          <label class="input-row">
+            <span>Root Count</span>
+            <input type="number" min="1" max="20" step="1" bind:value={rootCount} />
+          </label>
+          <label class="input-row">
+            <span>Root Radius</span>
+            <input
+              type="number"
+              min={rootCount > 1 ? 0.1 : 0}
+              max="3"
+              step="0.1"
+              bind:value={rootRadius}
+            />
+          </label>
+          <label class="input-row">
+            <span>Spread</span>
+            <input type="number" min="0" max="2" step="0.05" bind:value={spread} />
+          </label>
+          <label class="input-row">
+            <span>Steering Strength</span>
+            <input type="number" min="0" max="1" step="0.05" bind:value={steeringStrength} />
+          </label>
+          <label class="input-row">
+            <span>Max Trunk Steps</span>
+            <input type="number" min="10" max="300" step="5" bind:value={maxTrunkSteps} />
+          </label>
+        </section>
+
+        <section class="section">
+          <h2>Smoothing &amp; Tapering</h2>
+          <label class="input-row">
+            <span>Iterations</span>
+            <input type="number" min="0" max="20" step="1" bind:value={smoothIterations} />
+          </label>
+          <label class="input-row">
+            <span>Strength</span>
+            <input type="number" min="0" max="1" step="0.05" bind:value={smoothStrength} />
+          </label>
+          <label class="input-row">
+            <span>Taper Rate</span>
+            <input type="number" min="0" max="0.03" step="0.001" bind:value={taperRate} />
+          </label>
+        </section>
+      </div>
+  </aside>
+</div>
 
 <style>
   :global(body) {
     margin: 0;
+    padding: 0;
     overflow: hidden;
-    background: #000;
+    background: #000000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #e0e0e0;
+  }
+
+  .viewport {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
   }
 
   canvas {
     display: block;
-    width: 100vw;
-    height: 100vh;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+  }
+
+  canvas:active {
+    cursor: grabbing;
+  }
+
+  .controls-panel {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 260px;
+    max-height: calc(100vh - 20px);
+    display: flex;
+    flex-direction: column;
+    color-scheme: dark;
+    background: #222;
+    color: #eee;
+    overflow: hidden;
+    font-size: 12px;
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+  }
+
+  .panel-header h1 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .panel-body {
+    padding: 10px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .error-box {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+  }
+
+  .section h2 {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .canopy-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
+  }
+
+  .canopy-pill {
+    padding: 4px 6px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .canopy-pill.active {
+    font-weight: 700;
+  }
+
+  .input-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .input-row input[type="number"] {
+    width: 76px;
+    padding: 3px 6px;
+    font-size: 12px;
   }
 </style>

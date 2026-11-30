@@ -1,4 +1,31 @@
-import type { TreeNode, Vec3 } from "./ISpaceColonization";
+import {
+  BoxCanopy,
+  ConeCanopy,
+  CylinderCanopy,
+  EllipsoidCanopy,
+  HemisphereCanopy,
+  SphereCanopy,
+  type TreeNode,
+  type Vec3,
+} from "./ISpaceColonization";
+
+export const TypeCanopy = {
+  Sphere: SphereCanopy,
+  Ellipsoid: EllipsoidCanopy,
+  Cone: ConeCanopy,
+  Cylinder: CylinderCanopy,
+  Box: BoxCanopy,
+  Hemisphere: HemisphereCanopy,
+} as const;
+
+export interface SpaceColonizationOptions {
+  growthStep?: number;
+  influenceRadius?: number;
+  killRadius?: number;
+  tipRadius?: number;
+  maxIterations?: number;
+  maxTrunkSteps?: number;
+}
 
 export class SpaceColonization {
   private attractionPoints: Vec3[];
@@ -13,10 +40,27 @@ export class SpaceColonization {
   private maxIterations = 500;
   private maxTrunkSteps = 100;
 
-  constructor(attractionPoints: Vec3[], rootNodes: TreeNode[]) {
+  constructor(
+    attractionPoints: Vec3[],
+    rootNodes: TreeNode[],
+    options?: SpaceColonizationOptions,
+  ) {
     this.attractionPoints = attractionPoints;
     this.nodes = rootNodes;
     this.rootIndices = this.nodes.map((_, index) => index);
+
+    if (options) {
+      this.configure(options);
+    }
+  }
+
+  public configure(options: SpaceColonizationOptions): void {
+    if (options.growthStep !== undefined) this.growthStep = options.growthStep;
+    if (options.influenceRadius !== undefined) this.influenceRadius = options.influenceRadius;
+    if (options.killRadius !== undefined) this.killRadius = options.killRadius;
+    if (options.tipRadius !== undefined) this.tipRadius = options.tipRadius;
+    if (options.maxIterations !== undefined) this.maxIterations = options.maxIterations;
+    if (options.maxTrunkSteps !== undefined) this.maxTrunkSteps = options.maxTrunkSteps;
   }
 
   public getNodes(): TreeNode[] {
