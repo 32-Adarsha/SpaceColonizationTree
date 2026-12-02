@@ -17,8 +17,9 @@
   import meshFragmentSource from "$lib/ShadersSystem/Core/TreeMesh.frag.glsl";
   import leafVertexSource from "$lib/ShadersSystem/Core/TreeLeaf.vert.glsl";
   import leafFragmentSource from "$lib/ShadersSystem/Core/TreeLeaf.frag.glsl";
+  import { RayTracer } from "$lib/RayTracing/RayTracer";
 
-  type ViewMode = "Mesh" | "Skeleton";
+  type ViewMode = "Mesh" | "Skeleton" | "RayTrace";
 
   let canvas: HTMLCanvasElement;
   const camera = new Camera();
@@ -54,7 +55,7 @@
   let steeringStrength = $state(0.2);
   let maxTrunkSteps = $state(100);
 
-  let viewMode = $state<ViewMode>("Mesh");
+  let viewMode = $state<ViewMode>("RayTrace");
   let smoothIterations = $state(5);
   let smoothStrength = $state(0.5);
   let taperRate = $state(0.005);
@@ -67,6 +68,7 @@
   let skeletonMesh: Mesh | null = null;
   let treeMesh: Mesh | null = null;
   let leafMesh: Mesh | null = null;
+  let rayTracer: RayTracer | null = null;
   let rendererReady = $state(false);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -130,6 +132,13 @@
       skeletonMesh?.setGeometry(skeletonGeometry);
       treeMesh?.setGeometry(branchGeometry);
       leafMesh?.setGeometry(leafGeometry);
+      rayTracer?.uploadTree(
+        branchGeometry.vertices,
+        branchGeometry.indices,
+        leafGeometry.vertices,
+        leafGeometry.indices,
+        8,
+      );
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : String(err);
     }
@@ -142,6 +151,7 @@
     const skeletonShader = new Shader(skeletonVertexSource, skeletonFragmentSource);
     const meshShader = new Shader(meshVertexSource, meshFragmentSource);
     const leafShader = new Shader(leafVertexSource, leafFragmentSource);
+    rayTracer = new RayTracer(renderer);
 
     const barkAlbedoTex = new Texture(TextureWrapping.Repeat);
     const leafAlbedoTex = new Texture(TextureWrapping.ClampToEdge);
@@ -150,6 +160,7 @@
     barkAlbedoTex.loadUrl(`${base}/textures/bark/bark_albedo.jpg`);
     leafAlbedoTex.loadUrl(`${base}/textures/leaf/leaf_albedo.jpg`);
     leafOpacityTex.loadUrl(`${base}/textures/leaf/leaf_opacity.png`);
+    rayTracer.setTextures(barkAlbedoTex, leafAlbedoTex, leafOpacityTex);
 
     skeletonMesh = new Mesh({
       vertices: new Float32Array(0),
@@ -184,6 +195,10 @@
       const aspect = canvas.width / Math.max(1, canvas.height);
       const projection = camera.getProjectionMatrix(aspect);
       const view = camera.getViewMatrix();
+
+      if (viewMode === "RayTrace" && rayTracer) {
+        rayTracer.render(camera, canvas.width, canvas.height);
+      }
 
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
@@ -246,8 +261,10 @@
       window.removeEventListener("resize", handleResize);
       cancelAnimationFrame(animationFrameId);
       if (debounceTimer) clearTimeout(debounceTimer);
+      barkAlbedoTex.dispose();
       leafAlbedoTex.dispose();
       leafOpacityTex.dispose();
+      rayTracer?.dispose();
     };
   });
 
@@ -309,7 +326,7 @@
         <section class="section">
           <h2>View Mode</h2>
           <div class="mode-grid">
-            {#each (["Mesh", "Skeleton"] as ViewMode[]) as mode}
+            {#each (["Mesh", "Skeleton", "RayTrace"] as ViewMode[]) as mode}
               <button
                 type="button"
                 class="canopy-pill"
