@@ -20,7 +20,7 @@
   import { RayTracer } from "$lib/RayTracing/RayTracer";
 
   type ViewMode = "Mesh" | "Skeleton" | "RayTrace";
-  type LeafType = "Default" | "Fall Leaf" | "Bramble";
+  type LeafType = "Default" | "Fall Leaf" | "Bramble" | "Bamboo";
 
   let canvas: HTMLCanvasElement;
   const camera = new Camera();
@@ -279,6 +279,7 @@
       Default: "default_leaf.png",
       "Fall Leaf": "autumn_leaf.png",
       Bramble: "bramble_leaf.png",
+      Bamboo: "bamboo_leaf.png",
     };
     leafAlbedoTex.loadUrl(`${base}/textures/leaf/${fileMap[leafType]}`);
   });
@@ -360,7 +361,7 @@
         <section class="section">
           <h2>Leaf</h2>
           <div class="canopy-grid">
-            {#each (["Default", "Fall Leaf", "Bramble"] as LeafType[]) as type}
+            {#each (["Default", "Fall Leaf", "Bramble", "Bamboo"] as LeafType[]) as type}
               <button
                 type="button"
                 class="canopy-pill"
