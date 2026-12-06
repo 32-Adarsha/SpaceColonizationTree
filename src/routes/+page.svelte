@@ -20,6 +20,7 @@
   import { RayTracer } from "$lib/RayTracing/RayTracer";
 
   type ViewMode = "Mesh" | "Skeleton" | "RayTrace";
+  type LeafType = "Default" | "Fall Leaf" | "Bramble";
 
   let canvas: HTMLCanvasElement;
   const camera = new Camera();
@@ -56,12 +57,15 @@
   let maxTrunkSteps = $state(100);
 
   let viewMode = $state<ViewMode>("RayTrace");
+  let leafType = $state<LeafType>("Default");
+  let leafScaleX = $state(1.0);
+  let leafScaleZ = $state(1.0);
   let smoothIterations = $state(5);
   let smoothStrength = $state(0.5);
   let taperRate = $state(0.005);
   const ringSegments = 8;
   const leafSize = 0.26;
-  const leavesPerTip = 5;
+  let leavesPerTip = $state(5);
 
   let errorMessage = $state<string | null>(null);
 
@@ -69,6 +73,7 @@
   let treeMesh: Mesh | null = null;
   let leafMesh: Mesh | null = null;
   let rayTracer: RayTracer | null = null;
+  let leafAlbedoTex: Texture | null = null;
   let rendererReady = $state(false);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -126,6 +131,8 @@
         taperRate,
         ringSegments,
         leafSize,
+        leafScaleX,
+        leafScaleZ,
         leavesPerTip,
       });
 
@@ -154,13 +161,10 @@
     rayTracer = new RayTracer(renderer);
 
     const barkAlbedoTex = new Texture(TextureWrapping.Repeat);
-    const leafAlbedoTex = new Texture(TextureWrapping.ClampToEdge);
-    const leafOpacityTex = new Texture(TextureWrapping.ClampToEdge);
+    leafAlbedoTex = new Texture(TextureWrapping.ClampToEdge);
 
     barkAlbedoTex.loadUrl(`${base}/textures/bark/bark_albedo.jpg`);
-    leafAlbedoTex.loadUrl(`${base}/textures/leaf/leaf_albedo.jpg`);
-    leafOpacityTex.loadUrl(`${base}/textures/leaf/leaf_opacity.png`);
-    rayTracer.setTextures(barkAlbedoTex, leafAlbedoTex, leafOpacityTex);
+    rayTracer.setTextures(barkAlbedoTex, leafAlbedoTex);
 
     skeletonMesh = new Mesh({
       vertices: new Float32Array(0),
@@ -218,14 +222,14 @@
       if (
         viewMode === "Mesh" &&
         leafMesh &&
-        leafMesh.geometry.indices.length > 0
+        leafMesh.geometry.indices.length > 0 &&
+        leafAlbedoTex
       ) {
         gl.disable(gl.CULL_FACE);
         leafShader.use();
         leafShader.setMat4("uProjection", projection);
         leafShader.setMat4("uView", view);
         leafShader.setTexture("uLeafAlbedo", leafAlbedoTex, 0);
-        leafShader.setTexture("uLeafOpacity", leafOpacityTex, 1);
         leafMesh.draw(renderer, leafShader, PrimitiveType.Triangles);
       }
 
@@ -262,10 +266,21 @@
       cancelAnimationFrame(animationFrameId);
       if (debounceTimer) clearTimeout(debounceTimer);
       barkAlbedoTex.dispose();
-      leafAlbedoTex.dispose();
-      leafOpacityTex.dispose();
+      leafAlbedoTex?.dispose();
+      leafAlbedoTex = null;
       rayTracer?.dispose();
     };
+  });
+
+  $effect(() => {
+    if (!rendererReady || !leafAlbedoTex) return;
+
+    const fileMap: Record<LeafType, string> = {
+      Default: "default_leaf.png",
+      "Fall Leaf": "autumn_leaf.png",
+      Bramble: "bramble_leaf.png",
+    };
+    leafAlbedoTex.loadUrl(`${base}/textures/leaf/${fileMap[leafType]}`);
   });
 
   $effect(() => {
@@ -299,6 +314,9 @@
       smoothIterations,
       smoothStrength,
       taperRate,
+      leafScaleX,
+      leafScaleZ,
+      leavesPerTip,
     ];
 
     if (!rendererReady) return;
@@ -337,6 +355,34 @@
               </button>
             {/each}
           </div>
+        </section>
+
+        <section class="section">
+          <h2>Leaf</h2>
+          <div class="canopy-grid">
+            {#each (["Default", "Fall Leaf", "Bramble"] as LeafType[]) as type}
+              <button
+                type="button"
+                class="canopy-pill"
+                class:active={leafType === type}
+                onclick={() => (leafType = type)}
+              >
+                {type}
+              </button>
+            {/each}
+          </div>
+          <label class="input-row">
+            <span>Scale X</span>
+            <input type="number" min="0.1" max="5" step="0.05" bind:value={leafScaleX} />
+          </label>
+          <label class="input-row">
+            <span>Scale Z</span>
+            <input type="number" min="0.1" max="5" step="0.05" bind:value={leafScaleZ} />
+          </label>
+          <label class="input-row">
+            <span>Leaves Per Tip</span>
+            <input type="number" min="0" max="20" step="1" bind:value={leavesPerTip} />
+          </label>
         </section>
 
         <section class="section">

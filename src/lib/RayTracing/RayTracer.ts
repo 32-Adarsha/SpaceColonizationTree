@@ -40,7 +40,6 @@ export class RayTracer {
 
   private barkAlbedoTexture: Texture | null = null;
   private leafAlbedoTexture: Texture | null = null;
-  private leafOpacityTexture: Texture | null = null;
 
   public shadows: boolean = true;
 
@@ -83,11 +82,9 @@ export class RayTracer {
   public setTextures(
     barkAlbedo: Texture,
     leafAlbedo: Texture,
-    leafOpacity: Texture,
   ): void {
     this.barkAlbedoTexture = barkAlbedo;
     this.leafAlbedoTexture = leafAlbedo;
-    this.leafOpacityTexture = leafOpacity;
   }
 
   /** Combines bark and leaf geometry into one BVH and uploads it to the GPU. */
@@ -156,9 +153,6 @@ export class RayTracer {
     }
     if (this.leafAlbedoTexture) {
       this.shader.setTexture("uLeafAlbedo", this.leafAlbedoTexture, 1);
-    }
-    if (this.leafOpacityTexture) {
-      this.shader.setTexture("uLeafOpacity", this.leafOpacityTexture, 2);
     }
 
     if (hasBVH) {

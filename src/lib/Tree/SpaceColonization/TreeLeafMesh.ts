@@ -4,6 +4,8 @@ import { type ILeafMesh, LeafMesh } from "./Leaf";
 
 export interface LeafMeshOptions {
   leafSize?: number;
+  leafScaleX?: number;
+  leafScaleZ?: number;
   leavesPerTip?: number;
 }
 
@@ -31,6 +33,8 @@ export function buildTreeLeafGeometry(
   leafMesh: ILeafMesh = new LeafMesh(),
 ): MeshGeometry {
   const leafSize = options.leafSize ?? 0.26;
+  const leafScaleX = options.leafScaleX ?? 1.0;
+  const leafScaleZ = options.leafScaleZ ?? 1.0;
   const leavesPerTip = Math.max(0, Math.floor(options.leavesPerTip ?? 5));
   const template = leafMesh.getGeometry();
 
@@ -56,9 +60,9 @@ export function buildTreeLeafGeometry(
 
       for (let v = 0; v < template.vertices.length; v += 8) {
         const [px, py, pz] = rotateXZY(
-          template.vertices[v] * leafSize,
+          template.vertices[v] * leafSize * leafScaleX,
           template.vertices[v + 1] * leafSize,
-          template.vertices[v + 2] * leafSize,
+          template.vertices[v + 2] * leafSize * leafScaleZ,
           cx, sx, cz, sz, cy, sy,
         );
 

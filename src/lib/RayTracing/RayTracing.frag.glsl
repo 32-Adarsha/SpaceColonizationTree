@@ -25,7 +25,6 @@ uniform float uShininess;
 // Textures
 uniform sampler2D uBarkAlbedo;
 uniform sampler2D uLeafAlbedo;
-uniform sampler2D uLeafOpacity;
 
 // Sunlight
 uniform vec3 uSunDir;
@@ -112,7 +111,7 @@ bool intersectTriangle(vec3 ro, vec3 rd, int triIdx, vec3 v0, vec3 v1, vec3 v2,
 
   vec2 hitUv = (1.0 - u - v) * uv0 + u * uv1 + v * uv2;
   int isLeaf = triIdx >= uBarkTriCount ? 1 : 0;
-  if (isLeaf == 1 && textureLod(uLeafOpacity, hitUv, 0.0).r < 0.5)
+  if (isLeaf == 1 && textureLod(uLeafAlbedo, hitUv, 0.0).a < 0.5)
     return false;
 
   best.hit = true;
@@ -234,7 +233,7 @@ vec3 traceSample(vec2 uv, vec3 forward, vec3 right, vec3 up, float halfWidth, fl
     albedo = textureLod(uBarkAlbedo, hit.uv, 1.5).rgb;
     specScale = 0.03;
   } else if (hit.isLeaf == 1) {
-    albedo = textureLod(uLeafAlbedo, hit.uv, 0.5).rgb * vec3(0.75, 1.05, 0.58);
+    albedo = textureLod(uLeafAlbedo, hit.uv, 0.5).rgb;
     specScale = 0.05;
   }
 

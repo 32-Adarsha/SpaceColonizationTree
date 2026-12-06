@@ -29,6 +29,8 @@ export interface TreeBuildOptions {
   taperRate: number;
   ringSegments: number;
   leafSize: number;
+  leafScaleX: number;
+  leafScaleZ: number;
   leavesPerTip: number;
 }
 
@@ -52,6 +54,8 @@ export const DEFAULT_TREE_PARAMS: TreeBuildOptions = {
   taperRate: 2.2,
   ringSegments: 8,
   leafSize: 0.26,
+  leafScaleX: 1.0,
+  leafScaleZ: 1.0,
   leavesPerTip: 5,
 };
 
@@ -97,6 +101,8 @@ export function buildTree(
     branchGeometry: TreeMeshGenerator.Generate(processedNodes, params.ringSegments, branchPaths),
     leafGeometry: buildTreeLeafGeometry(processedNodes, {
       leafSize: params.leafSize,
+      leafScaleX: params.leafScaleX,
+      leafScaleZ: params.leafScaleZ,
       leavesPerTip: params.leavesPerTip,
     }),
   };
