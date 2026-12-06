@@ -19,7 +19,7 @@ export default defineConfig(({ mode }) => ({
 				strict: false
 			}),
 			paths: {
-				base: mode === 'production' ? '/MyRenderer' : ''
+				base: mode === 'production' ? '/SpaceColonizationTree' : ''
 			}
 		})
 	]
